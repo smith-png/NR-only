@@ -1,0 +1,102 @@
+package com.smith.nrswitch
+
+import android.app.StatusBarManager
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Intent
+import android.graphics.drawable.Icon
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import rikka.shizuku.Shizuku
+
+@Composable
+fun SetupPage(activity: MainActivity, tick: Int, onBack: () -> Unit) {
+    // Reading tick redraws the status after returning from settings or a permission prompt.
+    val status = tick.let {
+        when {
+            Build.VERSION.SDK_INT < 31 -> "One-tap switching needs Android 12 or later. Buttons open Phone info."
+            !Toggle.installed(activity) -> "Shizuku is not installed. Buttons open Phone info."
+            !Toggle.running() -> "Shizuku is not running. Buttons open Phone info."
+            !Toggle.ready() -> "Shizuku is running. Allow Switch to use it."
+            else -> "Ready. The tile and widget switch directly."
+        }
+    }
+    Column(
+        Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()
+            .verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        TextButton(onClick = onBack) { Text("Back") }
+        Text("Set up", color = Color(0xFFF6EDE3), fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Card("Status", status) {
+            if (Toggle.running() && !Toggle.ready()) {
+                Action("Allow Shizuku access") { runCatching { Shizuku.requestPermission(1) } }
+            }
+        }
+        Card(
+            "1. One-tap switching (optional)",
+            "Install Shizuku from the Play Store.\n" +
+                "Turn on Developer options: tap Build number seven times in About phone.\n" +
+                "Connect to Wi-Fi and turn on Wireless debugging.\n" +
+                "In Shizuku, choose pairing, enter the code from Wireless debugging, then tap Start.\n" +
+                "Come back here and allow access.\n" +
+                "After every reboot, start Shizuku again.",
+        ) {
+            Action("Open Developer options") {
+                runCatching { activity.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
+            }
+        }
+        Card("2. Quick Settings tile", "Pull down the shade, tap edit and drag in Switch.") {
+            if (Build.VERSION.SDK_INT >= 33) {
+                Action("Add tile") {
+                    activity.getSystemService(StatusBarManager::class.java).requestAddTileService(
+                        ComponentName(activity, NrTile::class.java), "Switch",
+                        Icon.createWithResource(activity, R.drawable.icon_tile), activity.mainExecutor,
+                    ) {}
+                }
+            }
+        }
+        Card("3. Widget and shortcut", "Add the widget from your home screen, or long-press the app icon for the shortcut.") {
+            Action("Add widget") {
+                val ok = AppWidgetManager.getInstance(activity)
+                    .requestPinAppWidget(ComponentName(activity, NrWidget::class.java), null, null)
+                if (!ok) Toast.makeText(activity, "Add it from the widget list", Toast.LENGTH_SHORT).show()
+            }
+        }
+        Card("Test it", "Switch once and check the mode in Phone info. Calls can fail on NR only, so switch back if they do.") {
+            Action("Switch now") {
+                activity.startActivity(Intent(activity, OpenActivity::class.java).setAction("toggle"))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Card(title: String, body: String, content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().background(Color(0xFF101010), RoundedCornerShape(24.dp)).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(title, color = Color(0xFFF6EDE3), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(body, color = Color(0xFFC7BCB0), fontSize = 14.sp, lineHeight = 21.sp)
+        content()
+    }
+}
+
+@Composable
+private fun Action(text: String, onClick: () -> Unit) {
+    Button(onClick = onClick, modifier = Modifier.fillMaxWidth()) { Text(text) }
+}
