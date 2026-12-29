@@ -17,9 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import rikka.shizuku.Shizuku
 
 @Composable
@@ -35,12 +33,12 @@ fun SetupPage(activity: MainActivity, tick: Int, onBack: () -> Unit) {
         }
     }
     Column(
-        Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()
             .verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         TextButton(onClick = onBack) { Text("Back") }
-        Text("Set up", color = Color(0xFFF6EDE3), fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Text("Set up", color = MaterialTheme.colorScheme.onBackground, style = MaterialTheme.typography.headlineMedium)
         Card("Status", status) {
             if (Toggle.running() && !Toggle.ready()) {
                 Action("Allow Shizuku access") { runCatching { Shizuku.requestPermission(1) } }
@@ -87,16 +85,20 @@ fun SetupPage(activity: MainActivity, tick: Int, onBack: () -> Unit) {
 @Composable
 private fun Card(title: String, body: String, content: @Composable () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().background(Color(0xFF101010), RoundedCornerShape(24.dp)).padding(20.dp),
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(title, color = Color(0xFFF6EDE3), fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Text(body, color = Color(0xFFC7BCB0), fontSize = 14.sp, lineHeight = 21.sp)
+        Text(title, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleLarge)
+        Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
         content()
     }
 }
 
 @Composable
 private fun Action(text: String, onClick: () -> Unit) {
-    Button(onClick = onClick, modifier = Modifier.fillMaxWidth()) { Text(text) }
+    Button(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        colors = ButtonDefaults.buttonColors(containerColor = Teal, contentColor = Color.Black),
+    ) { Text(text) }
 }

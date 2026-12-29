@@ -23,24 +23,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-
-private val Teal = Color(0xFF2FB0A5)
-private val Cream = Color(0xFFF6EDE3)
-private val Muted = Color(0xFFC7BCB0)
-private val Card = Color(0xFF101010)
-
-private val Syne = FontFamily(Font(R.font.syne_extrabold, FontWeight.ExtraBold))
-private val DmSans = FontFamily(Font(R.font.dm_sans_bold, FontWeight.Bold))
-private val Manrope = FontFamily(
-    Font(R.font.manrope_regular, FontWeight.Normal),
-    Font(R.font.manrope_semibold, FontWeight.SemiBold),
-)
 
 class MainActivity : ComponentActivity() {
     private var tick by mutableIntStateOf(0)
@@ -60,12 +45,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        val clear = android.graphics.Color.TRANSPARENT
+        val bars = SystemBarStyle.auto(clear, clear)
         enableEdgeToEdge(bars, bars)
         Shizuku.addRequestPermissionResultListener(onGrant)
         Shizuku.addBinderReceivedListenerSticky(onBinder)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Teal, background = Color.Black)) {
+            SwitchTheme {
                 var setup by rememberSaveable { mutableStateOf(false) }
                 BackHandler(setup) { setup = false }
                 if (setup) SetupPage(this@MainActivity, tick) { setup = false }
@@ -78,24 +64,25 @@ class MainActivity : ComponentActivity() {
     private fun Home(onSetup: () -> Unit) {
         var blocked by rememberSaveable { mutableStateOf(false) }
         Column(
-            Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()
                 .verticalScroll(rememberScrollState()).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("Switch", Modifier.fillMaxWidth(),
-                style = TextStyle(Cream, 22.sp, fontFamily = Syne, fontWeight = FontWeight.ExtraBold))
+                color = MaterialTheme.colorScheme.onBackground, fontSize = 22.sp,
+                fontFamily = DmSansFontFamily, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(64.dp))
             Image(painterResource(R.drawable.icon_fg), null, Modifier.size(200.dp))
             Spacer(Modifier.height(40.dp))
             Column(
                 Modifier.widthIn(max = 440.dp).fillMaxWidth()
-                    .background(Card, RoundedCornerShape(24.dp)).padding(24.dp),
+                    .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text("Network mode",
-                    style = TextStyle(Cream, 28.sp, fontFamily = DmSans, fontWeight = FontWeight.Bold))
+                    color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.headlineMedium)
                 Text("Choose NR only for 5G.\nReturn to Auto if calls or data drop.",
-                    style = TextStyle(Muted, 15.sp, fontFamily = Manrope, lineHeight = 22.sp))
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
                 Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = { blocked = !openPhoneInfo(this@MainActivity) },
@@ -104,7 +91,7 @@ class MainActivity : ComponentActivity() {
                 ) { Label("Open Phone info", 17) }
                 if (blocked) {
                     Text("This phone blocks Phone info. Try mobile network settings instead.",
-                        style = TextStyle(Color(0xFFE37464), 14.sp, fontFamily = Manrope))
+                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 }
                 TextButton(
                     onClick = { openNetworkSettings(this@MainActivity) },
@@ -119,7 +106,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Label(text: String, size: Int) =
-        Text(text, fontFamily = Manrope, fontWeight = FontWeight.SemiBold, fontSize = size.sp)
+        Text(text, fontFamily = ManropeFontFamily, fontWeight = FontWeight.SemiBold, fontSize = size.sp)
 }
 
 private fun Context.tryStart(intent: Intent): Boolean =
