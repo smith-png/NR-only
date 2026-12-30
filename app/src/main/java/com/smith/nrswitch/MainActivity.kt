@@ -109,9 +109,9 @@ class MainActivity : ComponentActivity() {
                     onClick = { if (!openPhoneInfo(this@MainActivity)) openNetworkSettings(this@MainActivity) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Violet, contentColor = Color.Black),
-                ) { Ph(R.drawable.ph_info); Spacer(Modifier.width(8.dp)); Label("Open Phone info", 15) }
+                ) { Ph(R.drawable.ph_sim_card); Spacer(Modifier.width(8.dp)); Label("Open Phone info", 15) }
                 FilledTonalButton(onClick = onSpeed, modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
-                    Ph(R.drawable.ph_gauge); Spacer(Modifier.width(8.dp)); Label("Speed test", 15)
+                    Ph(R.drawable.ph_speedometer); Spacer(Modifier.width(8.dp)); Label("Speed test", 15)
                 }
                 TextButton(onClick = onSetup, modifier = Modifier.fillMaxWidth()) {
                     Ph(R.drawable.ph_wrench); Spacer(Modifier.width(8.dp)); Label("Set up one-tap switching", 14)

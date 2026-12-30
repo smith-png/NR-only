@@ -69,7 +69,7 @@ fun DetailedResults(d: Details) {
     var showIp by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().background(colors.surfaceContainer, RoundedCornerShape(20.dp))) {
         Row(
-            Modifier.fillMaxWidth().clickable { open = !open }.padding(16.dp),
+            Modifier.fillMaxWidth().clickable(interactionSource = null, indication = null) { open = !open }.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Detailed results", Modifier.weight(1f), color = colors.onSurface,
@@ -99,7 +99,7 @@ fun DetailedResults(d: Details) {
                 d.operator?.let { Line("Operator", it) }
                 Line("Test server", d.server?.let { "Cloudflare, $it" })
                 Line("IP address", d.ip?.let { if (showIp) it else "Tap to show" },
-                    Modifier.clickable { showIp = !showIp })
+                    Modifier.clickable(interactionSource = null, indication = null) { showIp = !showIp })
                 Line("Tested", d.time)
                 Line("Mode", d.mode)
             }
