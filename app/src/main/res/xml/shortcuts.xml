@@ -1,5 +1,5 @@
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
-    <shortcut android:shortcutId="info" android:icon="@drawable/icon_fg" android:shortcutShortLabel="@string/info">
+    <shortcut android:shortcutId="info" android:icon="@drawable/icon_shortcut" android:shortcutShortLabel="@string/info">
         <intent android:action="android.intent.action.VIEW"
             android:targetPackage="com.smith.nrswitch" android:targetClass="com.smith.nrswitch.OpenActivity" />
     </shortcut>

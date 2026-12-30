@@ -1,6 +1,5 @@
 package com.smith.nrswitch
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -27,8 +26,8 @@ private val Light = lightColorScheme(
 )
 
 @Composable
-fun SwitchTheme(content: @Composable () -> Unit) = MaterialTheme(
-    colorScheme = if (isSystemInDarkTheme()) Dark else Light,
+fun SwitchTheme(dark: Boolean, content: @Composable () -> Unit) = MaterialTheme(
+    colorScheme = if (dark) Dark else Light,
     typography = AppTypography,
     content = content,
 )

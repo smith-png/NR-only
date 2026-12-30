@@ -42,16 +42,25 @@ import java.net.URL
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import androidx.compose.ui.graphics.drawscope.rotate
+import java.text.SimpleDateFormat
+import java.util.Collections
+import java.util.Date
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 
 private const val HOST = "https://speed.cloudflare.com"
 private const val MB = 1_000_000L
 private const val SECONDS = 10
-private const val UPLOAD_CHUNK = 256_000L
 
-private fun open(path: String) = (URL(HOST + path).openConnection() as HttpURLConnection).apply {
+/** Connections in use, so they can be cut the moment a phase ends. */
+private typealias Active = MutableSet<HttpURLConnection>
+
+private fun open(path: String, timeout: Int = 5000) = (URL(HOST + path).openConnection() as HttpURLConnection).apply {
     connectTimeout = 5000
-    readTimeout = 5000
+    readTimeout = timeout
     useCaches = false
     setRequestProperty("Accept-Encoding", "identity")
 }
@@ -61,16 +70,39 @@ private fun HttpURLConnection.drain() {
     inputStream.use { val b = ByteArray(1024); while (it.read(b) >= 0) Unit }
 }
 
-/** Median round trip and average change between samples, in ms. */
-private suspend fun ping(): Pair<Int, Int> = withContext(Dispatchers.IO) {
-    val times = List(9) {
-        ensureActive()
-        val start = System.nanoTime()
-        open("/__down?bytes=0").drain()
-        (System.nanoTime() - start) / 1e6
-    }.drop(1) // the first one includes connection setup
-    val jitter = times.zipWithNext { a, b -> abs(a - b) }.average()
-    times.sorted()[times.size / 2].roundToInt() to jitter.roundToInt()
+/** One round trip in ms. */
+private fun roundTrip(active: Active? = null): Double {
+    val start = System.nanoTime()
+    val c = open("/__down?bytes=0")
+    active?.add(c)
+    try { c.drain() } finally { active?.remove(c) }
+    return (System.nanoTime() - start) / 1e6
+}
+
+private fun List<Double>.median(): Int? = if (isEmpty()) null else sorted()[size / 2].roundToInt()
+
+private suspend fun ping(): Latency = withContext(Dispatchers.IO) {
+    // The first one includes connection setup.
+    val times = List(9) { ensureActive(); roundTrip() }.drop(1)
+    Latency(
+        min = times.min().roundToInt(),
+        median = times.median()!!,
+        max = times.max().roundToInt(),
+        jitter = times.zipWithNext { a, b -> abs(a - b) }.average().roundToInt(),
+    )
+}
+
+/** Public IP and the Cloudflare location that answered. Null if it can't be read. */
+private suspend fun trace(): Pair<String?, String?> = withContext(Dispatchers.IO) {
+    try {
+        val c = open("/cdn-cgi/trace")
+        val values = c.inputStream.bufferedReader().use { r ->
+            r.readLines().associate { it.substringBefore('=') to it.substringAfter('=') }
+        }
+        values["ip"] to values["colo"]
+    } catch (e: IOException) {
+        null to null
+    }
 }
 
 /** Each request reserves its bytes first, so all requests together never exceed the limit. */
@@ -83,111 +115,171 @@ private fun AtomicLong.take(max: Long): Long {
     }
 }
 
-private fun CoroutineScope.download(budget: AtomicLong, done: AtomicLong) {
+private fun CoroutineScope.download(budget: AtomicLong, done: AtomicLong, active: Active) {
     val buffer = ByteArray(32 * 1024)
-    while (isActive) {
-        val size = budget.take(10 * MB)
-        if (size == 0L) return
-        val c = open("/__down?bytes=$size")
-        try {
-            if (c.responseCode != 200) throw IOException("Server answered ${c.responseCode}")
-            c.inputStream.use {
-                while (isActive) {
-                    val n = it.read(buffer)
-                    if (n < 0) break
-                    done.addAndGet(n.toLong())
-                }
+    val size = budget.take(10 * MB)
+    if (size == 0L) return
+    val c = open("/__down?bytes=$size")
+    active.add(c)
+    try {
+        if (c.responseCode != 200) throw IOException("Server answered ${c.responseCode}")
+        c.inputStream.use {
+            while (isActive) {
+                val n = it.read(buffer)
+                if (n < 0) break
+                done.addAndGet(n.toLong())
             }
-        } finally {
-            c.disconnect()
         }
+    } finally {
+        active.remove(c)
+        c.disconnect()
     }
 }
 
-/** Counts a chunk only once the server accepts it, so bytes still in a send buffer don't count. */
-private fun CoroutineScope.upload(budget: AtomicLong, done: AtomicLong) {
+/** Sends one chunk and counts it only once the server accepts it. Returns false when the data share is spent. */
+private fun upload(size: Long, budget: AtomicLong, done: AtomicLong, active: Active): Boolean {
+    val n = budget.take(size)
+    if (n == 0L) return false
     val buffer = ByteArray(16 * 1024)
-    while (isActive) {
-        val size = budget.take(UPLOAD_CHUNK)
-        if (size == 0L) return
-        val c = open("/__up")
-        var accepted = false
-        try {
-            c.requestMethod = "POST"
-            c.doOutput = true
-            c.setFixedLengthStreamingMode(size)
-            c.setRequestProperty("Content-Type", "application/octet-stream")
-            c.outputStream.use { out ->
-                var left = size
-                while (left > 0) {
-                    val n = minOf(left, buffer.size.toLong()).toInt()
-                    out.write(buffer, 0, n)
-                    left -= n
-                }
+    val c = open("/__up", 10_000)
+    active.add(c)
+    var accepted = false
+    try {
+        c.requestMethod = "POST"
+        c.doOutput = true
+        c.setFixedLengthStreamingMode(n)
+        c.setRequestProperty("Content-Type", "application/octet-stream")
+        c.outputStream.use { out ->
+            var left = n
+            while (left > 0) {
+                val part = minOf(left, buffer.size.toLong()).toInt()
+                out.write(buffer, 0, part)
+                left -= part
             }
-            c.drain()
-            done.addAndGet(size)
-            accepted = true
-        } finally {
-            // Keep a good connection open for the next chunk.
-            if (!accepted) c.disconnect()
         }
+        c.drain()
+        done.addAndGet(n)
+        accepted = true
+    } finally {
+        active.remove(c)
+        // Keep a good connection open for the next chunk.
+        if (!accepted) c.disconnect()
     }
+    return true
 }
 
-/** Runs 4 connections for up to 10 s. Reports Mbps, bytes so far and progress from 0 to 1. */
+/**
+ * Runs 4 connections for 10 s, or until the data share is used. A failed request is retried.
+ * Reports the recent speed, bytes so far and progress; returns the average and what led to it.
+ */
 private suspend fun measure(
     limit: Long,
-    confirmed: Boolean,
-    work: CoroutineScope.(AtomicLong, AtomicLong) -> Unit,
-    report: (Float, Long, Float) -> Unit,
-): Float = coroutineScope {
+    sending: Boolean,
+    report: (Float, Long) -> Unit,
+): Phase = coroutineScope {
     val budget = AtomicLong(limit)
     val done = AtomicLong()
-    var error: IOException? = null
+    val failed = AtomicInteger()
+    val active: Active = ConcurrentHashMap.newKeySet()
+    val loaded = Collections.synchronizedList(mutableListOf<Double>())
+    var error: Exception? = null
+    val stopped = AtomicBoolean()
     val start = System.nanoTime()
     val jobs = List(4) {
         launch(Dispatchers.IO) {
-            try { work(budget, done) } catch (e: IOException) { error = e }
+            var chunk = 64_000L
+            var inARow = 0
+            while (isActive && !stopped.get() && budget.get() > 0) {
+                try {
+                    if (sending) {
+                        val began = System.nanoTime()
+                        if (!upload(chunk, budget, done, active)) break
+                        // Small chunks on slow links so they don't time out, bigger ones on fast links.
+                        val took = (System.nanoTime() - began) / 1_000_000
+                        if (took < 500) chunk = minOf(chunk * 2, MB) else if (took > 2000) chunk = maxOf(chunk / 2, 32_000L)
+                    } else {
+                        download(budget, done, active)
+                    }
+                    inARow = 0
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    if (stopped.get() || !isActive) break
+                    error = e
+                    failed.incrementAndGet()
+                    chunk = maxOf(chunk / 2, 32_000L)
+                    if (++inARow >= 5) break
+                    delay(300)
+                }
+            }
         }
     }
-    var speed = 0f
+    val pinger = launch(Dispatchers.IO) {
+        var first = true
+        while (isActive && !stopped.get()) {
+            delay(500)
+            try {
+                val t = roundTrip(active)
+                // The first one opens a new connection, so it is left out.
+                if (!first && !stopped.get()) loaded.add(t)
+                first = false
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+            }
+        }
+    }
+    // Upload arrives in whole chunks, so its recent speed needs a longer window.
+    val window = if (sending) 2f else 1f
+    val history = ArrayDeque(listOf(0f to 0L))
+    val samples = mutableListOf<Float>()
+    var time = 0f
+    var bytes = 0L
     var warmTime = 0f
     var warmBytes = 0L
-    var seen = 0L
     var seenTime = 0f
-    while (true) {
-        delay(100)
-        val time = (System.nanoTime() - start) / 1e9f
-        val bytes = done.get()
-        // Leave the first second out of the average while the connections speed up.
-        if (warmTime == 0f && time >= 1f) { warmTime = time; warmBytes = bytes }
-        if (bytes > seen) { seen = bytes; seenTime = time }
-        speed = if (confirmed) {
-            // Upload arrives in whole chunks: average up to the latest accepted one.
-            if (seenTime > 0f) seen * 8 / seenTime / MB else 0f
-        } else if (warmTime > 0f && time - warmTime > 0.5f) {
-            (bytes - warmBytes) * 8 / (time - warmTime) / MB
-        } else {
-            bytes * 8 / time / MB
+    var ticks = 0
+    try {
+        while (time < SECONDS && !jobs.all { it.isCompleted }) {
+            delay(100)
+            time = (System.nanoTime() - start) / 1e9f
+            val now = done.get()
+            if (now > bytes) seenTime = time
+            bytes = now
+            // Leave the first second out of the download average while the connections speed up.
+            if (warmTime == 0f && time >= 1f) { warmTime = time; warmBytes = bytes }
+            history.addLast(time to bytes)
+            while (history.size > 2 && time - history[1].first >= window) history.removeFirst()
+            val (oldTime, oldBytes) = history.first()
+            val recent = (bytes - oldBytes) * 8 / (time - oldTime) / MB
+            if (++ticks % 5 == 0) samples.add(recent)
+            report(recent, bytes)
         }
-        report(speed, bytes, maxOf(time / SECONDS, bytes.toFloat() / limit).coerceAtMost(1f))
-        if (time >= SECONDS || jobs.all { it.isCompleted }) break
+    } finally {
+        stopped.set(true)
+        jobs.forEach { it.cancel() }
+        pinger.cancel()
+        // Cutting a connection is network work, so it stays off the main thread.
+        Dispatchers.IO.asExecutor().execute { active.toList().forEach { runCatching { it.disconnect() } } }
     }
-    jobs.forEach { it.cancel() }
-    if (done.get() == 0L) throw error ?: IOException("No data received")
-    speed
+    if (bytes == 0L) throw IOException(error?.message ?: "No data received")
+    val average = when {
+        sending -> bytes * 8 / seenTime / MB
+        warmTime > 0f && time - warmTime > 0.5f -> (bytes - warmBytes) * 8 / (time - warmTime) / MB
+        else -> bytes * 8 / time / MB
+    }
+    if (samples.isEmpty()) samples.add(average)
+    Phase(average, samples.max(), bytes, time, failed.get(), samples, loaded.toList().median())
 }
 
 @Composable
 fun SpeedPage(onBack: () -> Unit) {
-    val prefs = LocalContext.current.getSharedPreferences("speed", Context.MODE_PRIVATE)
+    val context = LocalContext.current
+    val prefs = context.getSharedPreferences("speed", Context.MODE_PRIVATE)
     val scope = rememberCoroutineScope()
     var cap by rememberSaveable { mutableIntStateOf(200) }
     var job by remember { mutableStateOf<Job?>(null) }
     var phase by remember { mutableStateOf("Ready") }
     var live by remember { mutableFloatStateOf(0f) }
-    var progress by remember { mutableFloatStateOf(0f) }
+    var details by remember { mutableStateOf(Details()) }
     var used by remember { mutableLongStateOf(0L) }
     var down by remember { mutableStateOf("–") }
     var up by remember { mutableStateOf("–") }
@@ -198,36 +290,41 @@ fun SpeedPage(onBack: () -> Unit) {
 
     fun start() {
         down = "–"; up = "–"; ping = "–"; jitter = "–"
-        live = 0f; progress = 0f; used = 0
+        live = 0f; used = 0
         val limit = cap * MB
+        val mode = if (cap == 200) "Full" else "Lite"
         job = scope.launch {
             try {
+                details = connection(context).copy(
+                    time = SimpleDateFormat("d MMM, HH:mm", Locale.US).format(Date()), mode = mode,
+                )
                 phase = "Testing ping"
-                val (p, j) = ping()
-                ping = "$p"; jitter = "$j"; progress = 0.1f
+                val (ip, server) = trace()
+                details = details.copy(ip = ip, server = server)
+                val latency = ping()
+                details = details.copy(latency = latency)
+                ping = "${latency.median}"; jitter = "${latency.jitter}"
                 phase = "Testing download"
-                var downBytes = 0L
-                val d = measure(limit * 3 / 4, false, { b, n -> download(b, n) }) { s, bytes, f ->
-                    live = s; downBytes = bytes; used = bytes; progress = 0.1f + 0.55f * f
-                }
-                down = "${d.roundToInt()}"
+                val d = measure(limit * 3 / 4, false) { s, bytes -> live = s; used = bytes }
+                details = details.copy(down = d)
+                down = speedText(d.average)
                 phase = "Testing upload"
                 live = 0f
                 var failure: String? = null
                 try {
-                    val u = measure(limit / 4, true, { b, n -> upload(b, n) }) { s, bytes, f ->
-                        live = s; used = downBytes + bytes; progress = 0.65f + 0.35f * f
-                    }
-                    up = speedText(u)
+                    val u = measure(limit / 4, true) { s, bytes -> live = s; used = d.bytes + bytes }
+                    details = details.copy(up = u)
+                    up = speedText(u.average)
                 } catch (e: IOException) {
                     up = "Failed"
                     failure = e.message ?: e.javaClass.simpleName
                 }
-                live = d; progress = 1f
-                phase = failure?.let { "Upload failed: $it" } ?: "Download result"
+                live = d.average
+                phase = failure?.let { "Upload failed: $it" } ?: "Results"
                 last = "Last result: $down down, ${if (failure == null) "$up up" else "upload failed"}"
                 prefs.edit().putString("last", last).apply()
             } catch (e: IOException) {
+                live = 0f
                 phase = "Test failed. Check your connection and try again."
             } finally {
                 job = null
@@ -249,12 +346,12 @@ fun SpeedPage(onBack: () -> Unit) {
                 Modifier.padding(top = 8.dp), color = colors.onSurfaceVariant)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Result("Download", down, Modifier.weight(1f))
-            Result("Upload", up, Modifier.weight(1f))
+            Result(R.drawable.ph_download_simple, "Download", down, Modifier.weight(1f))
+            Result(R.drawable.ph_upload_simple, "Upload", up, Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Result("Ping, ms", ping, Modifier.weight(1f))
-            Result("Jitter, ms", jitter, Modifier.weight(1f))
+            Result(R.drawable.ph_timer, "Ping, ms", ping, Modifier.weight(1f))
+            Result(R.drawable.ph_wave_sine, "Jitter, ms", jitter, Modifier.weight(1f))
         }
         Row(Modifier.background(colors.surfaceContainer, RoundedCornerShape(28.dp)).padding(4.dp)) {
             listOf(200 to "Full, 200 MB", 100 to "Lite, 100 MB").forEach { (value, label) ->
@@ -274,16 +371,21 @@ fun SpeedPage(onBack: () -> Unit) {
         Button(
             onClick = {
                 val running = job
-                if (running == null) start() else { running.cancel(); phase = "Stopped" }
+                if (running == null) start() else { running.cancel(); phase = "Stopped"; live = 0f }
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Violet, contentColor = Color.Black),
-        ) { Text(if (job == null) "Start test" else "Stop") }
+        ) {
+            Ph(if (job == null) R.drawable.ph_play else R.drawable.ph_stop)
+            Spacer(Modifier.width(8.dp))
+            Text(if (job == null) "Start test" else "Stop")
+        }
         Text(last, Modifier.align(Alignment.CenterHorizontally), color = colors.onSurfaceVariant)
+        DetailedResults(details)
     }
 }
 
-private fun speedText(mbps: Float) =
+fun speedText(mbps: Float) =
     if (mbps < 10f) String.format(Locale.US, "%.1f", mbps) else "${mbps.roundToInt()}"
 
 // Evenly spaced on the dial, so low speeds stay readable and 5G speeds still fit.
@@ -300,7 +402,9 @@ private fun dialFraction(mbps: Float): Float {
 private fun Speedometer(mbps: Float) {
     val colors = MaterialTheme.colorScheme
     val accent = colors.primary
-    val head = if (colors.background.luminance() < 0.5f) Color.White else Color(0xFF261F3D)
+    val isDark = colors.background.luminance() < 0.5f
+    val tail = if (isDark) Color(0xFF3A2A6E) else Color(0xFFD9CEF5)
+    val head = if (isDark) Color.White else Color(0xFF3A2A6E)
     val rail = colors.onSurface.copy(alpha = 0.22f)
     // One eased value drives both the arc and the number, so they move together.
     val shown by animateFloatAsState(mbps, spring(stiffness = 60f), label = "speed")
@@ -318,8 +422,18 @@ private fun Speedometer(mbps: Float) {
             val style = Stroke(stroke, cap = StrokeCap.Round)
             drawArc(rail, 180f, 180f, false, topLeft, arc, style = style)
             if (fraction > 0.001f) {
-                val brush = Brush.sweepGradient(0f to head, 0.25f to head, 0.25f to accent, 0.5f to accent, 1f to head, center = center)
-                drawArc(brush, 180f, 180f * fraction, false, topLeft, arc, style = style)
+                // Turned so the gradient starts just before the arc and ends at its moving head.
+                val lead = 8f
+                val sweep = 180f * fraction
+                val from = lead / 360f
+                val to = (lead + sweep) / 360f
+                val brush = Brush.sweepGradient(
+                    0f to tail, from to tail, (from + to) / 2 to accent, to to head, 1f to head,
+                    center = center,
+                )
+                rotate(180f - lead, center) {
+                    drawArc(brush, lead, sweep, false, topLeft, arc, style = style)
+                }
             }
             TICKS.forEachIndexed { i, tick ->
                 val angle = PI * (1 + i.toDouble() / TICKS.lastIndex)
@@ -378,10 +492,13 @@ private fun MorphingNumber(mbps: Float) {
 }
 
 @Composable
-private fun Result(title: String, value: String, modifier: Modifier) {
+private fun Result(icon: Int, title: String, value: String, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     Column(modifier.background(colors.surfaceContainer, RoundedCornerShape(20.dp)).padding(16.dp, 12.dp)) {
-        Text(title, color = colors.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CompositionLocalProvider(LocalContentColor provides colors.onSurfaceVariant) { Ph(icon) }
+            Text(title, color = colors.onSurfaceVariant)
+        }
         Text(value, color = colors.onSurface, style = MaterialTheme.typography.headlineSmall)
     }
 }

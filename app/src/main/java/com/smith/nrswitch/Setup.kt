@@ -15,11 +15,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import rikka.shizuku.Shizuku
 
 @Composable
@@ -40,12 +40,13 @@ fun SetupPage(activity: MainActivity, tick: Int, onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         PageHeader("Set up", onBack)
-        Card("Status", status) {
+        Card(R.drawable.ph_info, "Status", status) {
             if (Toggle.running() && !Toggle.ready()) {
-                Action("Allow Shizuku access") { runCatching { Shizuku.requestPermission(1) } }
+                Action(R.drawable.ph_check_circle, "Allow Shizuku access") { runCatching { Shizuku.requestPermission(1) } }
             }
         }
         Card(
+            R.drawable.ph_lightning,
             "1. One-tap switching (optional)",
             "Install Shizuku from the Play Store.\n" +
                 "Turn on Developer options: tap Build number seven times in About phone.\n" +
@@ -54,13 +55,13 @@ fun SetupPage(activity: MainActivity, tick: Int, onBack: () -> Unit) {
                 "Come back here and allow access.\n" +
                 "After every reboot, start Shizuku again.",
         ) {
-            Action("Open Developer options") {
+            Action(R.drawable.ph_code, "Open Developer options") {
                 runCatching { activity.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
             }
         }
-        Card("2. Quick Settings tile", "Pull down the shade, tap edit and drag in Switch.") {
+        Card(R.drawable.ph_squares_four, "2. Quick Settings tile", "Pull down the shade, tap edit and drag in Switch.") {
             if (Build.VERSION.SDK_INT >= 33) {
-                Action("Add tile") {
+                Action(R.drawable.ph_plus, "Add tile") {
                     activity.getSystemService(StatusBarManager::class.java).requestAddTileService(
                         ComponentName(activity, NrTile::class.java), "Switch",
                         Icon.createWithResource(activity, R.drawable.icon_tile), activity.mainExecutor,
@@ -68,15 +69,15 @@ fun SetupPage(activity: MainActivity, tick: Int, onBack: () -> Unit) {
                 }
             }
         }
-        Card("3. Widget and shortcut", "Add the widget from your home screen, or long-press the app icon for the shortcut.") {
-            Action("Add widget") {
+        Card(R.drawable.ph_device_mobile, "3. Widget and shortcut", "Add the widget from your home screen, or long-press the app icon for the shortcut.") {
+            Action(R.drawable.ph_plus, "Add widget") {
                 val ok = AppWidgetManager.getInstance(activity)
                     .requestPinAppWidget(ComponentName(activity, NrWidget::class.java), null, null)
                 if (!ok) Toast.makeText(activity, "Add it from the widget list", Toast.LENGTH_SHORT).show()
             }
         }
-        Card("Test it", "Switch once and check the mode in Phone info. Calls can fail on NR only, so switch back if they do.") {
-            Action("Switch now") {
+        Card(R.drawable.ph_check_circle, "Test it", "Switch once and check the mode in Phone info. Calls can fail on NR only, so switch back if they do.") {
+            Action(R.drawable.ph_arrows_left_right, "Switch now") {
                 activity.startActivity(Intent(activity, OpenActivity::class.java).setAction("toggle"))
             }
         }
@@ -88,28 +89,33 @@ fun SetupPage(activity: MainActivity, tick: Int, onBack: () -> Unit) {
 fun PageHeader(title: String, onBack: () -> Unit) {
     val color = MaterialTheme.colorScheme.onBackground
     Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onBack) { Text("←", fontSize = 22.sp, color = color) }
+        IconButton(onClick = onBack) {
+            CompositionLocalProvider(LocalContentColor provides color) { Ph(R.drawable.ph_arrow_left, "Back", 24.dp) }
+        }
         Text(title, color = color, style = MaterialTheme.typography.headlineSmall)
     }
 }
 
 @Composable
-private fun Card(title: String, body: String, content: @Composable () -> Unit) {
+private fun Card(icon: Int, title: String, body: String, content: @Composable () -> Unit) {
     Column(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(title, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleLarge)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) { Ph(icon) }
+            Text(title, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleLarge)
+        }
         Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
         content()
     }
 }
 
 @Composable
-private fun Action(text: String, onClick: () -> Unit) {
+private fun Action(icon: Int, text: String, onClick: () -> Unit) {
     Button(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         colors = ButtonDefaults.buttonColors(containerColor = Violet, contentColor = Color.Black),
-    ) { Text(text) }
+    ) { Ph(icon); Spacer(Modifier.width(8.dp)); Text(text) }
 }

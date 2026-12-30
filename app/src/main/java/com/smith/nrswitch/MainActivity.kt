@@ -1,5 +1,6 @@
 package com.smith.nrswitch
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -53,21 +54,29 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(bars, bars)
         Shizuku.addRequestPermissionResultListener(onGrant)
         Shizuku.addBinderReceivedListenerSticky(onBinder)
+        val prefs = getSharedPreferences("ui", Context.MODE_PRIVATE)
         setContent {
-            SwitchTheme {
+            var theme by rememberSaveable { mutableStateOf(prefs.getString("theme", null) ?: "system") }
+            val dark = when (theme) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
+            // Status and navigation bar icons follow the chosen theme.
+            LaunchedEffect(dark) {
+                val style = SystemBarStyle.auto(clear, clear) { dark }
+                enableEdgeToEdge(style, style)
+            }
+            SwitchTheme(dark) {
                 var page by rememberSaveable { mutableStateOf("home") }
                 BackHandler(page != "home") { page = "home" }
                 when (page) {
                     "setup" -> SetupPage(this@MainActivity, tick) { page = "home" }
                     "speed" -> SpeedPage { page = "home" }
-                    else -> Home({ page = "speed" }) { page = "setup" }
+                    else -> Home(theme, { theme = it; prefs.edit().putString("theme", it).apply() }, { page = "speed" }) { page = "setup" }
                 }
             }
         }
     }
 
     @Composable
-    private fun Home(onSpeed: () -> Unit, onSetup: () -> Unit) {
+    private fun Home(theme: String, onTheme: (String) -> Unit, onSpeed: () -> Unit, onSetup: () -> Unit) {
         var on by rememberSaveable { mutableStateOf(true) }
         BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
         val tall = maxHeight
@@ -76,9 +85,12 @@ class MainActivity : ComponentActivity() {
                 .heightIn(min = tall).height(IntrinsicSize.Min).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("Switch", Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.onBackground, fontSize = 22.sp,
-                fontFamily = DmSansFontFamily, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Switch", Modifier.weight(1f),
+                    color = MaterialTheme.colorScheme.onBackground, fontSize = 22.sp,
+                    fontFamily = DmSansFontFamily, fontWeight = FontWeight.Bold)
+                ThemeToggle(theme, onTheme)
+            }
             Box(Modifier.weight(1f).fillMaxWidth().heightIn(min = 180.dp), contentAlignment = Alignment.Center) {
                 DecorativeSwitch(on) { on = it }
             }
@@ -97,15 +109,37 @@ class MainActivity : ComponentActivity() {
                     onClick = { if (!openPhoneInfo(this@MainActivity)) openNetworkSettings(this@MainActivity) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Violet, contentColor = Color.Black),
-                ) { Label("Open Phone info", 15) }
+                ) { Ph(R.drawable.ph_info); Spacer(Modifier.width(8.dp)); Label("Open Phone info", 15) }
                 FilledTonalButton(onClick = onSpeed, modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
-                    Label("Speed test", 15)
+                    Ph(R.drawable.ph_gauge); Spacer(Modifier.width(8.dp)); Label("Speed test", 15)
                 }
                 TextButton(onClick = onSetup, modifier = Modifier.fillMaxWidth()) {
-                    Label("Set up one-tap switching", 14)
+                    Ph(R.drawable.ph_wrench); Spacer(Modifier.width(8.dp)); Label("Set up one-tap switching", 14)
                 }
             }
         }
+        }
+    }
+
+    @Composable
+    private fun ThemeToggle(theme: String, onTheme: (String) -> Unit) {
+        val colors = MaterialTheme.colorScheme
+        Row(Modifier.clip(CircleShape).background(colors.surfaceContainer).padding(2.dp)) {
+            listOf(
+                Triple("system", R.drawable.ph_device_mobile, "System theme"),
+                Triple("light", R.drawable.ph_sun, "Light theme"),
+                Triple("dark", R.drawable.ph_moon, "Dark theme"),
+            ).forEach { (value, icon, label) ->
+                val chosen = theme == value
+                IconButton(
+                    onClick = { onTheme(value) },
+                    modifier = Modifier.size(44.dp),
+                    colors = IconButtonDefaults.iconButtonColors(
+                        containerColor = if (chosen) colors.secondaryContainer else Color.Transparent,
+                        contentColor = if (chosen) colors.onSecondaryContainer else colors.onSurface,
+                    ),
+                ) { Ph(icon, label) }
+            }
         }
     }
 
