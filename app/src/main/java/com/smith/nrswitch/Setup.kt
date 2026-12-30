@@ -99,6 +99,6 @@ private fun Action(text: String, onClick: () -> Unit) {
     Button(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-        colors = ButtonDefaults.buttonColors(containerColor = Teal, contentColor = Color.Black),
+        colors = ButtonDefaults.buttonColors(containerColor = Violet, contentColor = Color.Black),
     ) { Text(text) }
 }

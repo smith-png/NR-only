@@ -10,7 +10,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.Image
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -22,7 +26,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,28 +55,33 @@ class MainActivity : ComponentActivity() {
         Shizuku.addBinderReceivedListenerSticky(onBinder)
         setContent {
             SwitchTheme {
-                var setup by rememberSaveable { mutableStateOf(false) }
-                BackHandler(setup) { setup = false }
-                if (setup) SetupPage(this@MainActivity, tick) { setup = false }
-                else Home { setup = true }
+                var page by rememberSaveable { mutableStateOf("home") }
+                BackHandler(page != "home") { page = "home" }
+                when (page) {
+                    "setup" -> SetupPage(this@MainActivity, tick) { page = "home" }
+                    "speed" -> SpeedPage { page = "home" }
+                    else -> Home({ page = "speed" }) { page = "setup" }
+                }
             }
         }
     }
 
     @Composable
-    private fun Home(onSetup: () -> Unit) {
-        var blocked by rememberSaveable { mutableStateOf(false) }
+    private fun Home(onSpeed: () -> Unit, onSetup: () -> Unit) {
+        var on by rememberSaveable { mutableStateOf(true) }
+        BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
+        val tall = maxHeight
         Column(
-            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()
-                .verticalScroll(rememberScrollState()).padding(24.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .heightIn(min = tall).height(IntrinsicSize.Min).padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text("Switch", Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.onBackground, fontSize = 22.sp,
                 fontFamily = DmSansFontFamily, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(64.dp))
-            Image(painterResource(R.drawable.icon_fg), null, Modifier.size(200.dp))
-            Spacer(Modifier.height(40.dp))
+            Box(Modifier.weight(1f).fillMaxWidth().heightIn(min = 180.dp), contentAlignment = Alignment.Center) {
+                DecorativeSwitch(on) { on = it }
+            }
             Column(
                 Modifier.widthIn(max = 440.dp).fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(24.dp),
@@ -85,22 +93,34 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
                 Spacer(Modifier.height(8.dp))
                 Button(
-                    onClick = { blocked = !openPhoneInfo(this@MainActivity) },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Teal, contentColor = Color.Black),
-                ) { Label("Open Phone info", 17) }
-                if (blocked) {
-                    Text("This phone blocks Phone info. Try mobile network settings instead.",
-                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                    // If Phone info is blocked, go straight to mobile network settings.
+                    onClick = { if (!openPhoneInfo(this@MainActivity)) openNetworkSettings(this@MainActivity) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Violet, contentColor = Color.Black),
+                ) { Label("Open Phone info", 15) }
+                FilledTonalButton(onClick = onSpeed, modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
+                    Label("Speed test", 15)
                 }
-                TextButton(
-                    onClick = { openNetworkSettings(this@MainActivity) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Label("Mobile network settings", 14) }
                 TextButton(onClick = onSetup, modifier = Modifier.fillMaxWidth()) {
                     Label("Set up one-tap switching", 14)
                 }
             }
+        }
+        }
+    }
+
+    @Composable
+    private fun DecorativeSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
+        val x by animateDpAsState(if (on) 52.dp else 7.dp, label = "thumb")
+        val colors = MaterialTheme.colorScheme
+        Box(
+            // No indication: nothing is drawn around the switch when it is tapped.
+            Modifier.size(104.dp, 59.dp).clip(CircleShape)
+                .background(if (on) colors.secondaryContainer else colors.surfaceContainer)
+                .toggleable(value = on, interactionSource = null, indication = null, role = Role.Switch, onValueChange = onChange),
+        ) {
+            Box(Modifier.offset(x = x, y = 7.dp).size(45.dp).clip(CircleShape)
+                .background(if (on) colors.primary else colors.onSurfaceVariant))
         }
     }
 
