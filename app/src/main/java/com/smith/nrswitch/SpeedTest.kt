@@ -1,6 +1,21 @@
 package com.smith.nrswitch
 
 import android.content.Context
+import androidx.compose.animation.*
+import androidx.compose.animation.core.animateDp
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -12,7 +27,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -33,6 +47,7 @@ import kotlinx.coroutines.*
 private const val HOST = "https://speed.cloudflare.com"
 private const val MB = 1_000_000L
 private const val SECONDS = 10
+private const val UPLOAD_CHUNK = 256_000L
 
 private fun open(path: String) = (URL(HOST + path).openConnection() as HttpURLConnection).apply {
     connectTimeout = 5000
@@ -89,32 +104,33 @@ private fun CoroutineScope.download(budget: AtomicLong, done: AtomicLong) {
     }
 }
 
+/** Counts a chunk only once the server accepts it, so bytes still in a send buffer don't count. */
 private fun CoroutineScope.upload(budget: AtomicLong, done: AtomicLong) {
     val buffer = ByteArray(16 * 1024)
     while (isActive) {
-        val size = budget.take(MB)
+        val size = budget.take(UPLOAD_CHUNK)
         if (size == 0L) return
         val c = open("/__up")
+        var accepted = false
         try {
             c.requestMethod = "POST"
             c.doOutput = true
             c.setFixedLengthStreamingMode(size)
             c.setRequestProperty("Content-Type", "application/octet-stream")
-            val out = c.outputStream
-            var left = size
-            while (isActive && left > 0) {
-                val n = minOf(left, buffer.size.toLong()).toInt()
-                out.write(buffer, 0, n)
-                out.flush()
-                left -= n
-                done.addAndGet(n.toLong())
+            c.outputStream.use { out ->
+                var left = size
+                while (left > 0) {
+                    val n = minOf(left, buffer.size.toLong()).toInt()
+                    out.write(buffer, 0, n)
+                    left -= n
+                }
             }
-            if (left == 0L) {
-                out.close()
-                c.drain()
-            }
+            c.drain()
+            done.addAndGet(size)
+            accepted = true
         } finally {
-            c.disconnect()
+            // Keep a good connection open for the next chunk.
+            if (!accepted) c.disconnect()
         }
     }
 }
@@ -122,6 +138,7 @@ private fun CoroutineScope.upload(budget: AtomicLong, done: AtomicLong) {
 /** Runs 4 connections for up to 10 s. Reports Mbps, bytes so far and progress from 0 to 1. */
 private suspend fun measure(
     limit: Long,
+    confirmed: Boolean,
     work: CoroutineScope.(AtomicLong, AtomicLong) -> Unit,
     report: (Float, Long, Float) -> Unit,
 ): Float = coroutineScope {
@@ -137,13 +154,19 @@ private suspend fun measure(
     var speed = 0f
     var warmTime = 0f
     var warmBytes = 0L
+    var seen = 0L
+    var seenTime = 0f
     while (true) {
         delay(100)
         val time = (System.nanoTime() - start) / 1e9f
         val bytes = done.get()
         // Leave the first second out of the average while the connections speed up.
         if (warmTime == 0f && time >= 1f) { warmTime = time; warmBytes = bytes }
-        speed = if (warmTime > 0f && time - warmTime > 0.5f) {
+        if (bytes > seen) { seen = bytes; seenTime = time }
+        speed = if (confirmed) {
+            // Upload arrives in whole chunks: average up to the latest accepted one.
+            if (seenTime > 0f) seen * 8 / seenTime / MB else 0f
+        } else if (warmTime > 0f && time - warmTime > 0.5f) {
             (bytes - warmBytes) * 8 / (time - warmTime) / MB
         } else {
             bytes * 8 / time / MB
@@ -179,22 +202,30 @@ fun SpeedPage(onBack: () -> Unit) {
         val limit = cap * MB
         job = scope.launch {
             try {
-                phase = "Checking ping"
+                phase = "Testing ping"
                 val (p, j) = ping()
                 ping = "$p"; jitter = "$j"; progress = 0.1f
-                phase = "Downloading"
+                phase = "Testing download"
                 var downBytes = 0L
-                val d = measure(limit * 3 / 4, { b, n -> download(b, n) }) { s, bytes, f ->
+                val d = measure(limit * 3 / 4, false, { b, n -> download(b, n) }) { s, bytes, f ->
                     live = s; downBytes = bytes; used = bytes; progress = 0.1f + 0.55f * f
                 }
                 down = "${d.roundToInt()}"
-                phase = "Uploading"
-                val u = measure(limit / 4, { b, n -> upload(b, n) }) { s, bytes, f ->
-                    live = s; used = downBytes + bytes; progress = 0.65f + 0.35f * f
+                phase = "Testing upload"
+                live = 0f
+                var failure: String? = null
+                try {
+                    val u = measure(limit / 4, true, { b, n -> upload(b, n) }) { s, bytes, f ->
+                        live = s; used = downBytes + bytes; progress = 0.65f + 0.35f * f
+                    }
+                    up = speedText(u)
+                } catch (e: IOException) {
+                    up = "Failed"
+                    failure = e.message ?: e.javaClass.simpleName
                 }
-                up = "${u.roundToInt()}"
-                live = d; progress = 1f; phase = "Download result"
-                last = "Last result: $down down, $up up"
+                live = d; progress = 1f
+                phase = failure?.let { "Upload failed: $it" } ?: "Download result"
+                last = "Last result: $down down, ${if (failure == null) "$up up" else "upload failed"}"
                 prefs.edit().putString("last", last).apply()
             } catch (e: IOException) {
                 phase = "Test failed. Check your connection and try again."
@@ -209,20 +240,13 @@ fun SpeedPage(onBack: () -> Unit) {
             .verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("←", fontSize = 22.sp, color = colors.onBackground) }
-            Text("Speed test", color = colors.onBackground, style = MaterialTheme.typography.headlineSmall)
-        }
-        Column(Modifier.padding(vertical = 40.dp)) {
-            Text(phase, color = colors.onSurfaceVariant)
-            Row {
-                Text("${live.roundToInt()}", Modifier.alignByBaseline(), color = colors.onBackground,
-                    fontSize = 80.sp, fontFamily = DmSansFontFamily, fontWeight = FontWeight.Bold)
-                Text(" Mbps", Modifier.alignByBaseline(), color = colors.onSurfaceVariant)
-            }
-            GradientBar(progress)
+        PageHeader("Speed test", onBack)
+        Column(Modifier.padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(phase, color = if ("failed" in phase) colors.error else colors.primary,
+                style = MaterialTheme.typography.labelLarge)
+            Speedometer(live)
             Text(if (used > 0) "${used / MB} of $cap MB used" else "Uses up to $cap MB of data",
-                color = colors.onSurfaceVariant)
+                Modifier.padding(top = 8.dp), color = colors.onSurfaceVariant)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Result("Download", down, Modifier.weight(1f))
@@ -259,20 +283,96 @@ fun SpeedPage(onBack: () -> Unit) {
     }
 }
 
-/** Lumen's seek bar look: a thin accent line fading to white at its head. */
+private fun speedText(mbps: Float) =
+    if (mbps < 10f) String.format(Locale.US, "%.1f", mbps) else "${mbps.roundToInt()}"
+
+// Evenly spaced on the dial, so low speeds stay readable and 5G speeds still fit.
+private val TICKS = listOf(0, 10, 50, 100, 250, 500, 1000)
+
+private fun dialFraction(mbps: Float): Float {
+    val i = TICKS.indexOfLast { mbps >= it }.coerceAtLeast(0)
+    if (i == TICKS.lastIndex) return 1f
+    return (i + (mbps - TICKS[i]) / (TICKS[i + 1] - TICKS[i])) / TICKS.lastIndex
+}
+
+/** Semicircular gradient dial that fills with the live speed. */
 @Composable
-private fun GradientBar(progress: Float) {
+private fun Speedometer(mbps: Float) {
     val colors = MaterialTheme.colorScheme
     val accent = colors.primary
-    val head = if (colors.background.luminance() < 0.5f) Color.White else accent
+    val head = if (colors.background.luminance() < 0.5f) Color.White else Color(0xFF261F3D)
     val rail = colors.onSurface.copy(alpha = 0.22f)
-    Canvas(Modifier.fillMaxWidth().padding(vertical = 16.dp).height(4.dp)) {
-        val corner = CornerRadius(size.height / 2)
-        drawRoundRect(rail, size = size, cornerRadius = corner)
-        val width = size.width * progress
-        if (width > 0f) {
-            drawRoundRect(Brush.horizontalGradient(listOf(accent, head), endX = width),
-                Offset.Zero, Size(width, size.height), corner)
+    // One eased value drives both the arc and the number, so they move together.
+    val shown by animateFloatAsState(mbps, spring(stiffness = 60f), label = "speed")
+    val value = shown.coerceAtLeast(0f)
+    val fraction = dialFraction(value)
+    val measurer = rememberTextMeasurer()
+    val tickStyle = MaterialTheme.typography.labelMedium.copy(color = colors.onSurfaceVariant)
+    Box(Modifier.widthIn(max = 360.dp).fillMaxWidth().aspectRatio(1.8f), Alignment.BottomCenter) {
+        Canvas(Modifier.fillMaxSize()) {
+            val stroke = 3.dp.toPx()
+            val radius = minOf(size.width / 2, size.height) - stroke
+            val center = Offset(size.width / 2, size.height - stroke / 2)
+            val topLeft = center - Offset(radius, radius)
+            val arc = Size(radius * 2, radius * 2)
+            val style = Stroke(stroke, cap = StrokeCap.Round)
+            drawArc(rail, 180f, 180f, false, topLeft, arc, style = style)
+            if (fraction > 0.001f) {
+                val brush = Brush.sweepGradient(0f to head, 0.25f to head, 0.25f to accent, 0.5f to accent, 1f to head, center = center)
+                drawArc(brush, 180f, 180f * fraction, false, topLeft, arc, style = style)
+            }
+            TICKS.forEachIndexed { i, tick ->
+                val angle = PI * (1 + i.toDouble() / TICKS.lastIndex)
+                val r = radius - 24.dp.toPx()
+                val text = measurer.measure("$tick", tickStyle)
+                drawText(text, topLeft = Offset(
+                    center.x + r * cos(angle).toFloat() - text.size.width / 2,
+                    (center.y + r * sin(angle).toFloat() - text.size.height / 2)
+                        .coerceAtMost(size.height - text.size.height),
+                ))
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            MorphingNumber(mbps)
+            Text("Mbps", color = colors.onSurfaceVariant)
+        }
+    }
+}
+
+/** Each digit that changes blurs and melts into the next one. */
+@Composable
+private fun MorphingNumber(mbps: Float) {
+    val latest by rememberUpdatedState(mbps)
+    var shown by remember { mutableStateOf("0") }
+    // Sample a few times a second so every morph has time to finish.
+    LaunchedEffect(Unit) {
+        while (true) {
+            shown = if (latest < 0.05f) "0" else speedText(latest)
+            delay(300)
+        }
+    }
+    Row {
+        shown.forEachIndexed { i, char ->
+            // Keyed from the right, so units stay units when a digit is added.
+            key(shown.length - i) {
+                AnimatedContent(
+                    targetState = char,
+                    transitionSpec = {
+                        (fadeIn(tween(260)) + scaleIn(tween(260), initialScale = 0.8f)) togetherWith
+                            (fadeOut(tween(260)) + scaleOut(tween(260), targetScale = 1.15f)) using
+                            SizeTransform(clip = false)
+                    },
+                    label = "digit",
+                ) { digit ->
+                    val blur by transition.animateDp({ tween(260) }, label = "blur") {
+                        if (it == EnterExitState.Visible) 0.dp else 10.dp
+                    }
+                    Text("$digit", Modifier.blur(blur, BlurredEdgeTreatment.Unbounded),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontSize = 56.sp, fontFamily = DmSansFontFamily, fontWeight = FontWeight.Bold,
+                        style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"))
+                }
+            }
         }
     }
 }

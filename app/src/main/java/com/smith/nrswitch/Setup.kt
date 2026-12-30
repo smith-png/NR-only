@@ -15,9 +15,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import rikka.shizuku.Shizuku
 
 @Composable
@@ -37,8 +39,7 @@ fun SetupPage(activity: MainActivity, tick: Int, onBack: () -> Unit) {
             .verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        TextButton(onClick = onBack) { Text("Back") }
-        Text("Set up", color = MaterialTheme.colorScheme.onBackground, style = MaterialTheme.typography.headlineMedium)
+        PageHeader("Set up", onBack)
         Card("Status", status) {
             if (Toggle.running() && !Toggle.ready()) {
                 Action("Allow Shizuku access") { runCatching { Shizuku.requestPermission(1) } }
@@ -79,6 +80,16 @@ fun SetupPage(activity: MainActivity, tick: Int, onBack: () -> Unit) {
                 activity.startActivity(Intent(activity, OpenActivity::class.java).setAction("toggle"))
             }
         }
+    }
+}
+
+/** Back arrow and title, shared by the inner pages. */
+@Composable
+fun PageHeader(title: String, onBack: () -> Unit) {
+    val color = MaterialTheme.colorScheme.onBackground
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = onBack) { Text("←", fontSize = 22.sp, color = color) }
+        Text(title, color = color, style = MaterialTheme.typography.headlineSmall)
     }
 }
 
