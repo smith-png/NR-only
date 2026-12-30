@@ -280,6 +280,7 @@ fun SpeedPage(onBack: () -> Unit) {
     var phase by remember { mutableStateOf("Ready") }
     var live by remember { mutableFloatStateOf(0f) }
     var details by remember { mutableStateOf(Details()) }
+    var inBytes by remember { mutableStateOf(prefs.getBoolean("bytes", false)) }
     var used by remember { mutableLongStateOf(0L) }
     var down by remember { mutableStateOf("–") }
     var up by remember { mutableStateOf("–") }
@@ -337,17 +338,20 @@ fun SpeedPage(onBack: () -> Unit) {
             .verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        PageHeader("Speed test", onBack)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { PageHeader("Speed test", onBack) }
+            UnitToggle(inBytes) { inBytes = it; prefs.edit().putBoolean("bytes", it).apply() }
+        }
         Column(Modifier.padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(phase, color = if ("failed" in phase) colors.error else colors.primary,
                 style = MaterialTheme.typography.labelLarge)
-            Speedometer(live)
+            Speedometer(live, inBytes)
             Text(if (used > 0) "${used / MB} of $cap MB used" else "Uses up to $cap MB of data",
                 Modifier.padding(top = 8.dp), color = colors.onSurfaceVariant)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Result(R.drawable.ph_download_simple, "Download", down, Modifier.weight(1f))
-            Result(R.drawable.ph_upload_simple, "Upload", up, Modifier.weight(1f))
+            Result(R.drawable.ph_download_simple, "Download", details.down?.let { speedText(it.average, inBytes) } ?: down, Modifier.weight(1f))
+            Result(R.drawable.ph_upload_simple, "Upload", details.up?.let { speedText(it.average, inBytes) } ?: up, Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Result(R.drawable.ph_timer, "Ping, ms", ping, Modifier.weight(1f))
@@ -380,26 +384,55 @@ fun SpeedPage(onBack: () -> Unit) {
             Spacer(Modifier.width(8.dp))
             Text(if (job == null) "Start test" else "Stop")
         }
-        Text(last, Modifier.align(Alignment.CenterHorizontally), color = colors.onSurfaceVariant)
-        DetailedResults(details)
+        Text(if (inBytes) lastInBytes(last) else last, Modifier.align(Alignment.CenterHorizontally), color = colors.onSurfaceVariant)
+        DetailedResults(details, inBytes)
     }
 }
 
-fun speedText(mbps: Float) =
-    if (mbps < 10f) String.format(Locale.US, "%.1f", mbps) else "${mbps.roundToInt()}"
+/** Takes Mbps and writes it in the chosen unit: 8 megabits make 1 megabyte. */
+fun speedText(mbps: Float, inBytes: Boolean = false): String {
+    val value = if (inBytes) mbps / 8 else mbps
+    return if (value < 10f) String.format(Locale.US, "%.1f", value) else "${value.roundToInt()}"
+}
+
+fun unitName(inBytes: Boolean) = if (inBytes) "MB/s" else "Mbps"
+
+/** The saved line is kept in Mbps, so its numbers are converted for display. */
+private fun lastInBytes(line: String) =
+    Regex("""\d+(\.\d+)?""").replace(line) { speedText(it.value.toFloat(), true) }
+
+@Composable
+private fun UnitToggle(inBytes: Boolean, onChange: (Boolean) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(Modifier.background(colors.surfaceContainer, RoundedCornerShape(50)).padding(2.dp)) {
+        listOf(false, true).forEach { value ->
+            val chosen = inBytes == value
+            TextButton(
+                onClick = { onChange(value) },
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                colors = ButtonDefaults.textButtonColors(
+                    containerColor = if (chosen) colors.secondaryContainer else Color.Transparent,
+                    contentColor = if (chosen) colors.onSecondaryContainer else colors.onSurface,
+                ),
+            ) { Text(unitName(value)) }
+        }
+    }
+}
 
 // Evenly spaced on the dial, so low speeds stay readable and 5G speeds still fit.
-private val TICKS = listOf(0, 10, 50, 100, 250, 500, 1000)
+private val BIT_TICKS = listOf(0, 10, 50, 100, 250, 500, 1000)
+private val BYTE_TICKS = listOf(0, 1, 5, 10, 25, 50, 125)
 
-private fun dialFraction(mbps: Float): Float {
-    val i = TICKS.indexOfLast { mbps >= it }.coerceAtLeast(0)
-    if (i == TICKS.lastIndex) return 1f
-    return (i + (mbps - TICKS[i]) / (TICKS[i + 1] - TICKS[i])) / TICKS.lastIndex
+private fun dialFraction(speed: Float, ticks: List<Int>): Float {
+    val i = ticks.indexOfLast { speed >= it }.coerceAtLeast(0)
+    if (i == ticks.lastIndex) return 1f
+    return (i + (speed - ticks[i]) / (ticks[i + 1] - ticks[i])) / ticks.lastIndex
 }
 
 /** Semicircular gradient dial that fills with the live speed. */
 @Composable
-private fun Speedometer(mbps: Float) {
+private fun Speedometer(mbps: Float, inBytes: Boolean) {
+    val ticks = if (inBytes) BYTE_TICKS else BIT_TICKS
     val colors = MaterialTheme.colorScheme
     val accent = colors.primary
     val isDark = colors.background.luminance() < 0.5f
@@ -409,7 +442,7 @@ private fun Speedometer(mbps: Float) {
     // One eased value drives both the arc and the number, so they move together.
     val shown by animateFloatAsState(mbps, spring(stiffness = 60f), label = "speed")
     val value = shown.coerceAtLeast(0f)
-    val fraction = dialFraction(value)
+    val fraction = dialFraction(if (inBytes) value / 8 else value, ticks)
     val measurer = rememberTextMeasurer()
     val tickStyle = MaterialTheme.typography.labelMedium.copy(color = colors.onSurfaceVariant)
     Box(Modifier.widthIn(max = 360.dp).fillMaxWidth().aspectRatio(1.8f), Alignment.BottomCenter) {
@@ -435,8 +468,8 @@ private fun Speedometer(mbps: Float) {
                     drawArc(brush, lead, sweep, false, topLeft, arc, style = style)
                 }
             }
-            TICKS.forEachIndexed { i, tick ->
-                val angle = PI * (1 + i.toDouble() / TICKS.lastIndex)
+            ticks.forEachIndexed { i, tick ->
+                val angle = PI * (1 + i.toDouble() / ticks.lastIndex)
                 val r = radius - 24.dp.toPx()
                 val text = measurer.measure("$tick", tickStyle)
                 drawText(text, topLeft = Offset(
@@ -447,21 +480,22 @@ private fun Speedometer(mbps: Float) {
             }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            MorphingNumber(mbps)
-            Text("Mbps", color = colors.onSurfaceVariant)
+            MorphingNumber(mbps, inBytes)
+            Text(unitName(inBytes), color = colors.onSurfaceVariant)
         }
     }
 }
 
 /** Each digit that changes blurs and melts into the next one. */
 @Composable
-private fun MorphingNumber(mbps: Float) {
+private fun MorphingNumber(mbps: Float, inBytes: Boolean) {
     val latest by rememberUpdatedState(mbps)
     var shown by remember { mutableStateOf("0") }
     // Sample a few times a second so every morph has time to finish.
-    LaunchedEffect(Unit) {
+    // Restarts on a unit change, so the number updates at once.
+    LaunchedEffect(inBytes) {
         while (true) {
-            shown = if (latest < 0.05f) "0" else speedText(latest)
+            shown = if (latest < 0.05f) "0" else speedText(latest, inBytes)
             delay(300)
         }
     }

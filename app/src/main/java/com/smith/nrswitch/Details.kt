@@ -63,7 +63,7 @@ fun connection(context: Context): Details {
 }
 
 @Composable
-fun DetailedResults(d: Details) {
+fun DetailedResults(d: Details, inBytes: Boolean) {
     val colors = MaterialTheme.colorScheme
     var open by rememberSaveable { mutableStateOf(false) }
     var showIp by rememberSaveable { mutableStateOf(false) }
@@ -85,10 +85,10 @@ fun DetailedResults(d: Details) {
                     Text("Run a test to see details.", color = colors.onSurfaceVariant)
                     return@Column
                 }
-                Section("Speed over time (Mbps)")
-                Graph(d.down?.samples.orEmpty(), d.up?.samples.orEmpty())
-                PhaseRows("Download", d.down)
-                PhaseRows("Upload", d.up)
+                Section("Speed over time (${unitName(inBytes)})")
+                Graph(d.down?.samples.orEmpty(), d.up?.samples.orEmpty(), inBytes)
+                PhaseRows("Download", d.down, inBytes)
+                PhaseRows("Upload", d.up, inBytes)
                 Section("Latency")
                 Line("Min / median / max", d.latency?.let { "${it.min} / ${it.median} / ${it.max} ms" })
                 Line("Jitter", d.latency?.let { "${it.jitter} ms" })
@@ -124,10 +124,10 @@ private fun Line(label: String, value: String?, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PhaseRows(title: String, phase: Phase?) {
+private fun PhaseRows(title: String, phase: Phase?, inBytes: Boolean) {
     Section(title)
-    Line("Average", phase?.let { "${speedText(it.average)} Mbps" })
-    Line("Peak", phase?.let { "${speedText(it.peak)} Mbps" })
+    Line("Average", phase?.let { "${speedText(it.average, inBytes)} ${unitName(inBytes)}" })
+    Line("Peak", phase?.let { "${speedText(it.peak, inBytes)} ${unitName(inBytes)}" })
     Line("Data used", phase?.let { String.format(Locale.US, "%.1f MB", it.bytes / 1e6) })
     Line("Duration", phase?.let { String.format(Locale.US, "%.1f s", it.seconds) })
     Line("Failed requests", phase?.let { "${it.failed}" })
@@ -135,13 +135,13 @@ private fun PhaseRows(title: String, phase: Phase?) {
 
 /** Download is the solid line, upload the dashed one, on a shared scale. */
 @Composable
-private fun Graph(down: List<Float>, up: List<Float>) {
+private fun Graph(down: List<Float>, up: List<Float>, inBytes: Boolean) {
     val colors = MaterialTheme.colorScheme
     val top = maxOf((down + up).maxOrNull() ?: 0f, 1f)
     val length = maxOf(down.size, up.size, 2)
     val solid = colors.primary
     val dashed = colors.onSurfaceVariant
-    Text(speedText(top), color = dashed, style = MaterialTheme.typography.labelSmall)
+    Text(speedText(top, inBytes), color = dashed, style = MaterialTheme.typography.labelSmall)
     Canvas(Modifier.fillMaxWidth().height(80.dp)) {
         fun line(values: List<Float>) = Path().apply {
             values.forEachIndexed { i, v ->
