@@ -113,6 +113,14 @@ class MainActivity : ComponentActivity() {
                 FilledTonalButton(onClick = onSpeed, modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
                     Ph(R.drawable.ph_speedometer); Spacer(Modifier.width(8.dp)); Label("Speed test", 15)
                 }
+                FilledTonalButton(
+                    onClick = { startActivity(Intent(this@MainActivity, com.smith.nrswitch.share.ShareActivity::class.java)) },
+                    enabled = com.smith.nrswitch.share.ShareActivity.supported,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+                ) {
+                    Ph(R.drawable.ph_arrows_left_right); Spacer(Modifier.width(8.dp))
+                    Label(if (com.smith.nrswitch.share.ShareActivity.supported) "Nearby Share" else "Nearby Share needs Android 10", 15)
+                }
                 TextButton(onClick = onSetup, modifier = Modifier.fillMaxWidth()) {
                     Ph(R.drawable.ph_wrench); Spacer(Modifier.width(8.dp)); Label("Set up one-tap switching", 14)
                 }

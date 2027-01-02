@@ -4,7 +4,19 @@ kotlin = "2.4.21"
 composeBom = "2026.06.01"
 activityCompose = "1.10.1"
 shizuku = "13.1.5"
+coreKtx = "1.18.0"
+lifecycle = "2.8.7"
+camerax = "1.4.2"
+zxing = "3.5.3"
+coroutines = "1.10.2"
 [libraries]
+coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
+core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+lifecycle-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycle" }
+camera-camera2 = { group = "androidx.camera", name = "camera-camera2", version.ref = "camerax" }
+camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "camerax" }
+camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
+zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
 shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
 bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }

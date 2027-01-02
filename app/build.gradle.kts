@@ -45,6 +45,13 @@ dependencies {
   implementation(platform(libs.bom))
   implementation(libs.activity)
   implementation(libs.material3)
+  implementation(libs.core.ktx)
+  implementation(libs.lifecycle.compose)
+  implementation(libs.camera.camera2)
+  implementation(libs.camera.lifecycle)
+  implementation(libs.camera.view)
+  implementation(libs.zxing.core)
+  implementation(libs.coroutines.android)
   implementation(libs.shizuku.api)
   implementation(libs.shizuku.provider)
 }
