@@ -15,7 +15,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import com.smith.nrswitch.SwitchTheme
 
-/** The Nearby Share screen, also the target of the system share sheet. */
+/** The Blink screen, also the target of the system share sheet. */
 class ShareActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

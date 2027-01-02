@@ -119,7 +119,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
                 ) {
                     Ph(R.drawable.ph_arrows_left_right); Spacer(Modifier.width(8.dp))
-                    Label(if (com.smith.nrswitch.share.ShareActivity.supported) "Nearby Share" else "Nearby Share needs Android 10", 15)
+                    Label(if (com.smith.nrswitch.share.ShareActivity.supported) "Blink" else "Blink needs Android 10", 15)
                 }
                 TextButton(onClick = onSetup, modifier = Modifier.fillMaxWidth()) {
                     Ph(R.drawable.ph_wrench); Spacer(Modifier.width(8.dp)); Label("Set up one-tap switching", 14)
