@@ -24,9 +24,8 @@ class ShareActivity : ComponentActivity() {
             return
         }
         if (savedInstanceState == null) take(intent)
-        val theme = getSharedPreferences("ui", Context.MODE_PRIVATE).getString("theme", "system")
         setContent {
-            val dark = when (theme) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
+            val dark = isSystemInDarkTheme()
             LaunchedEffect(dark) {
                 val clear = android.graphics.Color.TRANSPARENT
                 val style = SystemBarStyle.auto(clear, clear) { dark }

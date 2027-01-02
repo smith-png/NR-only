@@ -24,6 +24,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import android.widget.Toast
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -54,115 +61,126 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(bars, bars)
         Shizuku.addRequestPermissionResultListener(onGrant)
         Shizuku.addBinderReceivedListenerSticky(onBinder)
-        val prefs = getSharedPreferences("ui", Context.MODE_PRIVATE)
         setContent {
-            var theme by rememberSaveable { mutableStateOf(prefs.getString("theme", null) ?: "system") }
-            val dark = when (theme) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
-            // Status and navigation bar icons follow the chosen theme.
-            LaunchedEffect(dark) {
-                val style = SystemBarStyle.auto(clear, clear) { dark }
-                enableEdgeToEdge(style, style)
-            }
+            val dark = isSystemInDarkTheme()
             SwitchTheme(dark) {
                 var page by rememberSaveable { mutableStateOf("home") }
                 BackHandler(page != "home") { page = "home" }
                 when (page) {
                     "setup" -> SetupPage(this@MainActivity, tick) { page = "home" }
                     "speed" -> SpeedPage { page = "home" }
-                    else -> Home(theme, { theme = it; prefs.edit().putString("theme", it).apply() }, { page = "speed" }) { page = "setup" }
+                    else -> Home({ page = "speed" }) { page = "setup" }
                 }
             }
         }
     }
 
     @Composable
-    private fun Home(theme: String, onTheme: (String) -> Unit, onSpeed: () -> Unit, onSetup: () -> Unit) {
-        var on by rememberSaveable { mutableStateOf(true) }
-        BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
-        val tall = maxHeight
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
-                .heightIn(min = tall).height(IntrinsicSize.Min).padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Switch", Modifier.weight(1f),
-                    color = MaterialTheme.colorScheme.onBackground, fontSize = 22.sp,
-                    fontFamily = DmSansFontFamily, fontWeight = FontWeight.Bold)
-                ThemeToggle(theme, onTheme)
+    private fun Home(onSpeed: () -> Unit, onSetup: () -> Unit) {
+        // Null until Shizuku can read the real mode; the panel then opens Phone info instead.
+        var nr by remember { mutableStateOf<Boolean?>(null) }
+        var busy by remember { mutableStateOf(false) }
+        val scope = rememberCoroutineScope()
+        val colors = MaterialTheme.colorScheme
+        LaunchedEffect(tick) {
+            nr = withContext(Dispatchers.IO) {
+                if (Toggle.await(this@MainActivity)) runCatching { Toggle.isNrOnly() }.getOrNull() else null
             }
-            Box(Modifier.weight(1f).fillMaxWidth().heightIn(min = 180.dp), contentAlignment = Alignment.Center) {
-                DecorativeSwitch(on) { on = it }
-            }
-            Column(
-                Modifier.widthIn(max = 440.dp).fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text("Network mode",
-                    color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.headlineMedium)
-                Text("Choose NR only for 5G.\nReturn to Auto if calls or data drop.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    // If Phone info is blocked, go straight to mobile network settings.
-                    onClick = { if (!openPhoneInfo(this@MainActivity)) openNetworkSettings(this@MainActivity) },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Violet, contentColor = Color.Black),
-                ) { Ph(R.drawable.ph_sim_card); Spacer(Modifier.width(8.dp)); Label("Open Phone info", 15) }
-                FilledTonalButton(onClick = onSpeed, modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)) {
-                    Ph(R.drawable.ph_speedometer); Spacer(Modifier.width(8.dp)); Label("Speed test", 15)
+        }
+        val openInfo = { if (!openPhoneInfo(this@MainActivity)) openNetworkSettings(this@MainActivity) }
+        val flip: () -> Unit = {
+            if (nr == null) openInfo()
+            else if (!busy) {
+                busy = true
+                scope.launch {
+                    withContext(Dispatchers.IO) { runCatching { Toggle.flip(this@MainActivity) } }
+                        .onSuccess { nr = it }
+                        .onFailure {
+                            Toast.makeText(this@MainActivity, "Could not switch: ${it.message}", Toast.LENGTH_LONG).show()
+                        }
+                    busy = false
                 }
-                FilledTonalButton(
-                    onClick = { startActivity(Intent(this@MainActivity, com.smith.nrswitch.share.ShareActivity::class.java)) },
-                    enabled = com.smith.nrswitch.share.ShareActivity.supported,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+            }
+        }
+        val blink = com.smith.nrswitch.share.ShareActivity.supported
+        BoxWithConstraints(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding()) {
+            val tall = maxHeight
+            Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+                Column(
+                    Modifier.widthIn(max = 520.dp).fillMaxWidth().heightIn(min = tall).height(IntrinsicSize.Min)
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Ph(R.drawable.ph_arrows_left_right); Spacer(Modifier.width(8.dp))
-                    Label(if (com.smith.nrswitch.share.ShareActivity.supported) "Blink" else "Blink needs Android 10", 15)
-                }
-                TextButton(onClick = onSetup, modifier = Modifier.fillMaxWidth()) {
-                    Ph(R.drawable.ph_wrench); Spacer(Modifier.width(8.dp)); Label("Set up one-tap switching", 14)
+                    Text("Switch", Modifier.padding(horizontal = 4.dp), color = colors.onBackground, fontSize = 26.sp,
+                        fontFamily = DmSansFontFamily, fontWeight = FontWeight.Bold)
+                    Column(
+                        Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(32.dp))
+                            .background(colors.secondaryContainer)
+                            .toggleable(value = nr == true, enabled = !busy, role = Role.Switch) { flip() }
+                            .padding(28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterVertically),
+                    ) {
+                        BigSwitch(nr == true)
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                when (nr) { true -> "NR only"; false -> "Auto"; null -> "Network mode" },
+                                color = colors.onSecondaryContainer, fontSize = if (nr == null) 30.sp else 40.sp,
+                                fontFamily = DmSansFontFamily, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                when (nr) {
+                                    true -> "Return to Auto if calls or data drop."
+                                    false -> "Tap to use NR only."
+                                    null -> "Tap to choose NR only for 5G."
+                                },
+                                Modifier.padding(top = 8.dp), color = colors.onSecondaryContainer,
+                                style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                    Button(
+                        onClick = { openInfo() },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Violet, contentColor = Color.Black),
+                    ) { Label("Open Phone info", 15) }
+                    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Tile(R.drawable.ph_speedometer, "Speed test", "Check your 5G", true, onSpeed)
+                        Tile(R.drawable.ph_arrows_left_right, "Blink",
+                            if (blink) "Send files nearby" else "Needs Android 10", blink) {
+                            startActivity(Intent(this@MainActivity, com.smith.nrswitch.share.ShareActivity::class.java))
+                        }
+                    }
+                    TextButton(onClick = onSetup, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Label("Set up one-tap switching", 14)
+                    }
                 }
             }
-        }
         }
     }
 
     @Composable
-    private fun ThemeToggle(theme: String, onTheme: (String) -> Unit) {
+    private fun RowScope.Tile(icon: Int, title: String, note: String, enabled: Boolean, onClick: () -> Unit) {
         val colors = MaterialTheme.colorScheme
-        Row(Modifier.clip(CircleShape).background(colors.surfaceContainer).padding(2.dp)) {
-            listOf(
-                Triple("system", R.drawable.ph_device_mobile, "System theme"),
-                Triple("light", R.drawable.ph_sun, "Light theme"),
-                Triple("dark", R.drawable.ph_moon, "Dark theme"),
-            ).forEach { (value, icon, label) ->
-                val chosen = theme == value
-                IconButton(
-                    onClick = { onTheme(value) },
-                    modifier = Modifier.size(44.dp),
-                    colors = IconButtonDefaults.iconButtonColors(
-                        containerColor = if (chosen) colors.secondaryContainer else Color.Transparent,
-                        contentColor = if (chosen) colors.onSecondaryContainer else colors.onSurface,
-                    ),
-                ) { Ph(icon, label) }
-            }
-        }
-    }
-
-    @Composable
-    private fun DecorativeSwitch(on: Boolean, onChange: (Boolean) -> Unit) {
-        val x by animateDpAsState(if (on) 52.dp else 7.dp, label = "thumb")
-        val colors = MaterialTheme.colorScheme
-        Box(
-            // No indication: nothing is drawn around the switch when it is tapped.
-            Modifier.size(104.dp, 59.dp).clip(CircleShape)
-                .background(if (on) colors.secondaryContainer else colors.surfaceContainer)
-                .toggleable(value = on, interactionSource = null, indication = null, role = Role.Switch, onValueChange = onChange),
+        Column(
+            Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(24.dp)).background(colors.surfaceContainer)
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .alpha(if (enabled) 1f else 0.5f).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Box(Modifier.offset(x = x, y = 7.dp).size(45.dp).clip(CircleShape)
-                .background(if (on) colors.primary else colors.onSurfaceVariant))
+            CompositionLocalProvider(LocalContentColor provides colors.primary) { Ph(icon) }
+            Text(title, color = colors.onSurface, fontSize = 18.sp,
+                fontFamily = DmSansFontFamily, fontWeight = FontWeight.Bold)
+            Text(note, color = colors.onSurfaceVariant, fontSize = 13.sp, fontFamily = ManropeFontFamily)
+        }
+    }
+
+    @Composable
+    private fun BigSwitch(on: Boolean) {
+        val x by animateDpAsState(if (on) 86.dp else 10.dp, label = "thumb")
+        val colors = MaterialTheme.colorScheme
+        Box(Modifier.size(176.dp, 100.dp).clip(CircleShape).background(if (on) Violet else colors.onSecondaryContainer.copy(alpha = 0.25f))) {
+            Box(Modifier.offset(x = x, y = 10.dp).size(80.dp).clip(CircleShape).background(Color.White))
         }
     }
 
